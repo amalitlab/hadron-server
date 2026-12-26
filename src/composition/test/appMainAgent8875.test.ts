@@ -112,12 +112,12 @@ describe('createApp and the first install name the main Agent', () => {
     expect(await main(app.id)).toBe(a.id);
   });
 
+  // The race is not forced: with the anchors taken shared it deadlocked about one run in eight, so it runs on eight Apps at once.
   it('two first installs into one App at once both succeed and leave one main Agent', async () => {
-    const app = await bareApp();
-    const [a, b] = [await agent('A'), await agent('B')];
-    const results = await Promise.allSettled([install(app.id, a.id), install(app.id, b.id)]);
-    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
-    expect([a.id, b.id]).toContain(await main(app.id));
+    const pairs = await Promise.all(Array.from({ length: 8 }, async () => ({ app: await bareApp(), a: await agent('A'), b: await agent('B') })));
+    const results = await Promise.allSettled(pairs.flatMap(({ app, a, b }) => [install(app.id, a.id), install(app.id, b.id)]));
+    expect(results.filter((r) => r.status === 'rejected').map((r) => String((r as PromiseRejectedResult).reason).slice(0, 200))).toEqual([]);
+    for (const { app, a, b } of pairs) expect([a.id, b.id]).toContain(await main(app.id));
   });
 });
 
