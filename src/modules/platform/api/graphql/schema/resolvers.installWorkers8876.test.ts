@@ -1,0 +1,294 @@
+/**
+ * #8876 (#6382 W3, D-2026-12-11-005): an install makes a Worker. Red-first pins for the issue's acceptance (as amended for
+ * Vera's Spec FIT) and plan sections 4.1 and 4.2 (hrn:node:hadronmemory.com:hadron-dev-team-shared:plans:server-6382-channel-merge):
+ * the default nameless PLATFORM Worker, uninstall's reconcile, the reinstall's revival (UNINSTALL only, QAGK = a), the stranded
+ * mark (QAGL = b), the import marker from the witnesses, WORKER_LAST_OF_INSTALL, ended grants that stay ended
+ * (cor:acl:140:03), the MANUAL backfill and its CHECK, and the per-writer install lock (QAFT = b).
+ */
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { Prisma } from '../../../../../generated/prisma/index.js';
+import { db } from '../../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { generateId } from '../../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolveAppInstallation } from '../../../lib/appInstallations.js';
+import { installWorkersHooks } from '../../../lib/installWorkers.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
+import { DB_NOW, dropTestActions, ensureTestAction, insertGrantUnguarded, raw, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { grantLiveSql } from '../../../lib/grants/live.js';
+
+const M = resolvers.Mutation as any;
+let admin: { id: string }, org: { id: string; urn: string }, app: { id: string };
+const ctx = (userId = admin.id): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
+const agent = (name: string): Promise<{ id: string }> =>
+  M.createAgent({}, { orgRef: org.id, name, personaRole: name.toLowerCase() }, ctx());
+const install = (agentId: string, appId = app.id) => M.installAgentIntoApp({}, { appRef: appId, agentRef: agentId }, ctx());
+const uninstall = (agentId: string) => M.uninstallAgentFromApp({}, { appRef: app.id, agentRef: agentId }, ctx());
+const cast = (agentId: string, name: string) => M.castWorker({}, { appRef: app.id, agentRef: agentId, name }, ctx());
+const retire = (workerId: string) => M.retireWorker({}, { workerRef: workerId }, ctx());
+const removeImport = (parentId: string, childId: string) =>
+  M.removeAgentImport({}, { parentAgentRef: parentId, importedAgentRef: childId }, ctx());
+const workersOf = (agentId: string, appId = app.id) =>
+  db.worker.findMany({ where: { appId, agentId }, orderBy: { createdAt: 'asc' } });
+const liveOf = async (agentId: string, appId = app.id) => (await workersOf(agentId, appId)).filter((w) => !w.retiredAt);
+async function importEdge(parentId: string, childId: string) {
+  await db.agentOrgGrant.upsert({
+    where: { orgId_agentId: { orgId: org.id, agentId: childId } },
+    create: { orgId: org.id, agentId: childId, activatedAt: new Date(), revokedAt: null },
+    update: { activatedAt: new Date(), revokedAt: null },
+  });
+  await db.agentImport.create({
+    data: { parentAgentId: parentId, importedAgentId: childId, position: 100, required: true, agentOrgGrantOrgId: org.id, agentOrgGrantAgentId: childId },
+  });
+}
+const world = (agentId: string, workerId: string): World => ({
+  orgUrn: org.urn, orgId: org.id, appId: app.id, app2Id: app.id, userId: admin.id, user2Id: admin.id, agentId, workerId, sessionId: '',
+});
+const grantLive = async (id: string) =>
+  (await db.$queryRaw<Array<{ live: boolean }>>(Prisma.sql`SELECT ${grantLiveSql('g')} AS live FROM grants g WHERE g.id = ${id}`))[0].live;
+const codeOf = async (p: Promise<unknown>) => {
+  try { await p; return 'OK'; } catch (e) { return (e as { extensions?: { code?: string } }).extensions?.code ?? String(e); }
+};
+
+beforeEach(async () => {
+  await cleanDb(db);
+  await ensureTestAction();
+  admin = await db.user.create({ data: { handle: `iw-${generateId()}`, roles: ['READER'] } });
+  org = await db.organization.create({ data: { name: 'Install workers', urn: `iw-${generateId().toLowerCase()}.example` } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
+  app = await db.app.create({ data: { organizationId: org.id, name: 'Team', urn: `${org.urn}:team` } });
+});
+afterEach(() => { delete installWorkersHooks.beforeWorkerWrite; });
+afterAll(async () => { await cleanDb(db); await dropTestActions(); });
+
+describe('an install makes a Worker; uninstall retires it; a reinstall revives it', () => {
+  it('install: one non-retired Worker, nameless, run by the platform, slug = id, no import marker, nothing else made', async () => {
+    const a = await agent('Alpha');
+    await install(a.id);
+    const live = await liveOf(a.id);
+    expect(live).toHaveLength(1);
+    expect(live[0]).toMatchObject({ name: null, runBy: 'PLATFORM', slug: live[0].id, viaImportOfAgentId: null, memoryId: null, retiredReason: null, strandedAt: null });
+    // B2: capacity costs nothing until used: no ticker subscriptions, no channel read heads.
+    expect(await db.tickerSubscription.count({ where: { workerId: live[0].id } })).toBe(0);
+    expect(await db.channelReadState.count({ where: { workerId: live[0].id } })).toBe(0);
+  });
+
+  it('uninstall: no non-retired Worker; the Worker records UNINSTALL', async () => {
+    const a = await agent('Alpha');
+    await install(a.id);
+    await uninstall(a.id);
+    expect(await liveOf(a.id)).toHaveLength(0);
+    expect((await workersOf(a.id)).map((w) => w.retiredReason)).toEqual(['UNINSTALL']);
+  });
+
+  it('reinstall: the same Worker ids come back, not new ones', async () => {
+    const a = await agent('Alpha');
+    await install(a.id);
+    const before = (await liveOf(a.id)).map((w) => w.id);
+    await uninstall(a.id);
+    await install(a.id);
+    const after = await liveOf(a.id);
+    expect(after.map((w) => w.id)).toEqual(before);
+    expect(after[0]).toMatchObject({ retiredReason: null, retiredBy: null });
+    expect(await db.worker.count({ where: { appId: app.id, agentId: a.id } })).toBe(1);
+  });
+
+  it('a Worker a manager retired before the uninstall stays retired after the reinstall (MANUAL is never revived)', async () => {
+    const a = await agent('Alpha');
+    await install(a.id);
+    const iris = await cast(a.id, 'Iris');
+    await retire(iris.id);
+    expect((await db.worker.findUniqueOrThrow({ where: { id: iris.id } })).retiredReason).toBe('MANUAL');
+    await uninstall(a.id);
+    await install(a.id);
+    expect(await db.worker.findUniqueOrThrow({ where: { id: iris.id } })).toMatchObject({ retiredReason: 'MANUAL' });
+    expect((await db.worker.findUniqueOrThrow({ where: { id: iris.id } })).retiredAt).not.toBeNull();
+    expect((await liveOf(a.id)).map((w) => w.name)).toEqual([null]);
+  });
+
+  it('acceptance 2: one Worker per reason plus one stranded; the reinstall revives UNINSTALL, unstrands the stranded, leaves the rest', async () => {
+    const a = await agent('Alpha');
+    const at = new Date();
+    const mk = (slug: string, data: Record<string, unknown>) =>
+      db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: a.id, name: slug, slug, ...data } });
+    const manual = await mk('manual', { retiredAt: at, retiredReason: 'MANUAL' });
+    const uninstalled = await mk('uninstalled', { retiredAt: at, retiredReason: 'UNINSTALL' });
+    const deleted = await mk('deleted', { retiredAt: at, retiredReason: 'AGENT_DELETED' });
+    const stranded = await mk('stranded', { strandedAt: at });
+    await install(a.id);
+    const read = async (id: string) => db.worker.findUniqueOrThrow({ where: { id } });
+    expect(await read(uninstalled.id)).toMatchObject({ retiredAt: null, retiredReason: null });
+    expect(await read(stranded.id)).toMatchObject({ retiredAt: null, strandedAt: null });
+    expect(await read(manual.id)).toMatchObject({ retiredReason: 'MANUAL' });
+    expect(await read(deleted.id)).toMatchObject({ retiredReason: 'AGENT_DELETED' });
+    // Two Workers are live again, so the install makes no default one.
+    expect(await db.worker.count({ where: { appId: app.id, agentId: a.id } })).toBe(4);
+  });
+});
+
+describe('the last Worker of an installed Agent (WORKER_LAST_OF_INSTALL)', () => {
+  it('retiring the last one refuses; only an uninstall retires it', async () => {
+    const a = await agent('Alpha');
+    await install(a.id);
+    const [only] = await liveOf(a.id);
+    expect(await codeOf(retire(only.id))).toBe('WORKER_LAST_OF_INSTALL');
+    expect(await liveOf(a.id)).toHaveLength(1);
+  });
+
+  it('deleting the last one refuses', async () => {
+    const a = await agent('Alpha');
+    await install(a.id);
+    const [only] = await liveOf(a.id);
+    expect(await codeOf(M.deleteWorker({}, { workerRef: only.id, confirmNoExternalAttribution: true }, ctx()))).toBe('WORKER_LAST_OF_INSTALL');
+    expect(await db.worker.count({ where: { id: only.id } })).toBe(1);
+  });
+
+  it('with a second Worker, either may be retired, but not both', async () => {
+    const a = await agent('Alpha');
+    await install(a.id);
+    const [platform] = await liveOf(a.id);
+    const iris = await cast(a.id, 'Iris');
+    expect(await codeOf(retire(platform.id))).toBe('OK');
+    expect(await codeOf(retire(iris.id))).toBe('WORKER_LAST_OF_INSTALL');
+  });
+
+  it('a Worker of an Agent no longer installed may be retired (nothing to keep installed)', async () => {
+    const a = await agent('Alpha');
+    const left = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: a.id, name: 'Left', slug: 'left' } });
+    expect(await codeOf(retire(left.id))).toBe('OK');
+  });
+});
+
+describe('the import marker follows the witnesses, never how the Worker was made', () => {
+  it('row and import, row uninstalled: the Workers stay, marked with the importer, and the Agent still reads installed', async () => {
+    const [p, b] = [await agent('Parent'), await agent('Beta')];
+    await install(p.id);
+    await importEdge(p.id, b.id);
+    await install(b.id);
+    const ids = (await liveOf(b.id)).map((w) => w.id);
+    expect(ids).toHaveLength(1);
+    expect((await liveOf(b.id))[0].viaImportOfAgentId).toBeNull();
+    await uninstall(b.id);
+    const live = await liveOf(b.id);
+    expect(live.map((w) => w.id)).toEqual(ids);
+    expect(live[0].viaImportOfAgentId).toBe(p.id);
+    expect(await resolveAppInstallation(db, app.id, b.id)).toMatchObject({ installationKind: 'DERIVED', importerAgentId: p.id });
+  });
+
+  it('import only, then direct, then the import removed: the Workers stay, marker NULL, not stranded', async () => {
+    const [p, b] = [await agent('Parent'), await agent('Beta')];
+    await install(p.id);
+    await importEdge(p.id, b.id);
+    const iris = await cast(b.id, 'Iris');
+    expect((await db.worker.findUniqueOrThrow({ where: { id: iris.id } })).viaImportOfAgentId).toBe(p.id);
+    await install(b.id);
+    expect((await db.worker.findUniqueOrThrow({ where: { id: iris.id } })).viaImportOfAgentId).toBeNull();
+    await removeImport(p.id, b.id);
+    expect(await db.worker.findUniqueOrThrow({ where: { id: iris.id } })).toMatchObject({ retiredAt: null, strandedAt: null, viaImportOfAgentId: null });
+  });
+
+  it('casting a named Worker of an import-only Agent sets the marker; removing the import strands it (not retired, QAGL = b)', async () => {
+    const [p, b] = [await agent('Parent'), await agent('Beta')];
+    await install(p.id);
+    await importEdge(p.id, b.id);
+    const iris = await cast(b.id, 'Iris');
+    expect((await db.worker.findUniqueOrThrow({ where: { id: iris.id } })).viaImportOfAgentId).toBe(p.id);
+    await removeImport(p.id, b.id);
+    const after = await db.worker.findUniqueOrThrow({ where: { id: iris.id } });
+    expect(after.retiredAt).toBeNull();
+    expect(after.strandedAt).not.toBeNull();
+    expect(after.name).toBe('Iris');
+  });
+
+  it('acceptance 1: a stranded Worker does not make its Agent read installed, and keeps the grants it holds', async () => {
+    const [p, b] = [await agent('Parent'), await agent('Beta')];
+    await install(p.id);
+    await importEdge(p.id, b.id);
+    const iris = await cast(b.id, 'Iris');
+    const held = await insertGrantUnguarded(world(b.id, iris.id), { user_id: null, worker_id: iris.id, activated_at: raw(`${DB_NOW} - interval '1 hour'`) } as never);
+    expect(await grantLive(held)).toBe(true);
+    await removeImport(p.id, b.id);
+    expect((await db.worker.findUniqueOrThrow({ where: { id: iris.id } })).strandedAt).not.toBeNull();
+    expect(await resolveAppInstallation(db, app.id, b.id)).toBeNull();
+    expect(await grantLive(held)).toBe(true);
+  });
+});
+
+describe('ended grants stay ended (acceptance 4, cor:acl:140:03)', () => {
+  it('a Worker holding a grant is retired by the uninstall and the grant ends; once revived it holds none of them', async () => {
+    const a = await agent('Alpha');
+    await install(a.id);
+    const [w] = await liveOf(a.id);
+    const held = await insertGrantUnguarded(world(a.id, w.id), { user_id: null, worker_id: w.id, activated_at: raw(`${DB_NOW} - interval '1 hour'`) } as never);
+    expect(await grantLive(held)).toBe(true);
+    await uninstall(a.id);
+    expect(await grantLive(held)).toBe(false);
+    await install(a.id);
+    expect((await liveOf(a.id)).map((x) => x.id)).toEqual([w.id]);
+    expect(await grantLive(held)).toBe(false);
+  });
+});
+
+describe('retired_reason: the backfill, the old image\'s retire, and the CHECK (acceptance 5)', () => {
+  it('a retire that writes retired_at alone (the previous image, a pre-migration row) reads MANUAL and is not revived', async () => {
+    const a = await agent('Alpha');
+    const old = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: a.id, name: 'Old', slug: 'old' } });
+    await db.$executeRaw`UPDATE workers SET retired_at = now() WHERE id = ${old.id}`;
+    expect((await db.worker.findUniqueOrThrow({ where: { id: old.id } })).retiredReason).toBe('MANUAL');
+    await install(a.id);
+    expect((await db.worker.findUniqueOrThrow({ where: { id: old.id } })).retiredAt).not.toBeNull();
+  });
+
+  it('the CHECK refuses a reason without retired_at, and a cleared reason on a retired row', async () => {
+    const a = await agent('Alpha');
+    const w = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: a.id, name: 'W', slug: 'w' } });
+    await expect(db.$executeRaw`UPDATE workers SET retired_reason = 'UNINSTALL' WHERE id = ${w.id}`).rejects.toThrow(/chk_workers_retired_reason/);
+    await db.$executeRaw`UPDATE workers SET retired_at = now(), retired_reason = 'UNINSTALL' WHERE id = ${w.id}`;
+    await expect(db.$executeRaw`UPDATE workers SET retired_reason = NULL WHERE id = ${w.id}`).rejects.toThrow(/chk_workers_retired_reason/);
+  });
+
+  it('the migration applies worker-retirement-invariants.sql verbatim, and post-push applies it', () => {
+    const file = (p: string) => readFileSync(new URL(`../../../../../../prisma/${p}`, import.meta.url), 'utf8');
+    expect(file('migrations/20261226230000_worker_retired_reason_8876/migration.sql').endsWith(file('worker-retirement-invariants.sql'))).toBe(true);
+    expect(file('post-push.sql')).toContain('\\ir worker-retirement-invariants.sql');
+  });
+});
+
+describe('every writer makes or revives a Worker under the pair lock (QAFT = b, acceptance 7)', () => {
+  // Read from another connection, at the moment the reconcile writes: the pair's advisory lock must be taken.
+  const held: Array<{ appId: string; agentId: string; locked: boolean }> = [];
+  const watch = () => {
+    held.length = 0;
+    installWorkersHooks.beforeWorkerWrite = async ({ appId, agentId }) => {
+      const [{ ok }] = await db.$transaction((t) => t.$queryRaw<Array<{ ok: boolean }>>`
+        SELECT pg_try_advisory_xact_lock(hashtextextended(${`install-workers:${appId}:${agentId}`}, 0)) AS ok`);
+      held.push({ appId, agentId, locked: !ok });
+    };
+  };
+
+  it('installAgentIntoApp (a first install)', async () => {
+    const a = await agent('Alpha');
+    watch();
+    await install(a.id);
+    expect(held).toEqual([{ appId: app.id, agentId: a.id, locked: true }]);
+  });
+
+  it('installAgentIntoApp (a reinstall, which revives)', async () => {
+    const a = await agent('Alpha');
+    await install(a.id);
+    await uninstall(a.id);
+    watch();
+    await install(a.id);
+    expect(held).toEqual([{ appId: app.id, agentId: a.id, locked: true }]);
+    expect(await liveOf(a.id)).toHaveLength(1);
+  });
+
+  it('createApp (its row install)', async () => {
+    const a = await agent('Alpha');
+    watch();
+    const created = await M.createApp({}, { orgRef: org.id, agentRef: a.id, name: 'Fresh' }, ctx());
+    expect(held).toEqual([{ appId: created.id, agentId: a.id, locked: true }]);
+    expect((await liveOf(a.id, created.id)).map((w) => w.name)).toEqual([null]);
+  });
+});
