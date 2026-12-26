@@ -159,7 +159,7 @@ export async function renderTicker(t: Row, ctx: Context): Promise<string> {
   const names: string[] = [];
   for (const s of subs.items) {
     const w = await tickerFieldResolvers.TickerSubscription.worker(s, {}, ctx);
-    names.push(w ? w.name : s.workerId);
+    names.push(w?.name ?? s.workerId); // #8827: a nameless Worker is named by its id here
   }
   const quiet = t.quietHours ? `quiet hours ${t.quietHours.timezone} (${t.quietHours.windows.length} window${t.quietHours.windows.length === 1 ? '' : 's'})` : null;
   return [
