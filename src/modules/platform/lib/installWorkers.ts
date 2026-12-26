@@ -122,7 +122,7 @@ export async function reconcileInstallWorkers(
     if (out.revived.length || live.length === 0) await installWorkersHooks.beforeWorkerWrite?.({ appId, agentId });
     if (out.revived.length) {
       await tx.worker.updateMany({
-        where: { id: { in: out.revived }, retiredReason: 'UNINSTALL' },
+        where: { id: { in: out.revived } }, // the rows read above, locked FOR UPDATE
         data: { retiredAt: null, retiredBy: null, retiredReason: null, strandedAt: null, viaImportOfAgentId: marker, updatedBy: args.byUserId },
       });
     }

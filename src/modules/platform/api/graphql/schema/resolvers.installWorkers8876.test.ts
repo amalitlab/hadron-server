@@ -153,6 +153,14 @@ describe('the last Worker of an installed Agent (WORKER_LAST_OF_INSTALL)', () =>
     expect(await codeOf(retire(iris.id))).toBe('WORKER_LAST_OF_INSTALL');
   });
 
+  it('retiring an already-retired Worker stays idempotent, even for an installed pair with no live Worker', async () => {
+    const [p, b] = [await agent('Parent'), await agent('Beta')];
+    await install(p.id);
+    await importEdge(p.id, b.id); // derived only: W3 makes no Worker for it (W5 does)
+    const gone = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: b.id, name: 'Gone', slug: 'gone', retiredAt: new Date(), retiredReason: 'MANUAL' } });
+    expect(await codeOf(retire(gone.id))).toBe('OK');
+  });
+
   it('a Worker of an Agent no longer installed may be retired (nothing to keep installed)', async () => {
     const a = await agent('Alpha');
     const left = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: a.id, name: 'Left', slug: 'left' } });
