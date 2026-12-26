@@ -4839,6 +4839,12 @@ model AppAgent {
   @@map("app_agents")
 }
 
+/// #8827 (#6382 W1): who runs a Worker (`Worker.runBy`).
+enum WorkerRunner {
+  HOST
+  PLATFORM
+}
+
 /// A named member of a team: one Agent that is installed in an App, cast under a name of its own (for example
 /// "Iris"). The Agent carries the reusable part, its persona role and compiled boot prompt. The Worker is the local
 /// identity that work is attributed to: sessions, chat posts, agent tasks and commit trailers name the Worker.
@@ -4884,12 +4890,6 @@ model AppAgent {
 /// Entity spec: hrn:node:hadronmemory.com:specs:cor:dmo:050:11. Rules:
 /// hrn:node:hadronmemory.com:specs:cor:agt:020:01, hrn:node:hadronmemory.com:specs:cor:agt:020:02. Background: #974,
 /// #991, #1050, #1726, #2045, #2771, #4041, #4224, #4291.
-/// #8827 (#6382 W1): who runs a Worker (`Worker.runBy`).
-enum WorkerRunner {
-  HOST
-  PLATFORM
-}
-
 model Worker {
   id                String    @id @default(cuid())
   darkWorkerEpisodes DarkWorkerEpisode[]

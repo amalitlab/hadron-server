@@ -4046,7 +4046,7 @@ const restTypeDefs = `#graphql
     """
     name: String!
     """
-    #8827 (#6382 W1, D-2026-12-11-005): what to show for this Worker. Its name, or for a Worker with no name its URN
+    #8827 (#6382 W1): what to show for this Worker. Its name, or for a Worker with no name its URN
     (hrn:worker:<root>:<app-slug>:<slug>), or its slug when the App's URN cannot carry one. Never null. Ungated, as urn is.
     """
     displayName: String!
