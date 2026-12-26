@@ -11,6 +11,7 @@
 // message is eligible when it REACHES the worker (src/modules/platform/lib/mentionReach.ts, the one S4 predicate) and lies above both the
 // read position and the delivered-through mark of the channel's current incarnation.
 
+import { workerDisplayName } from '../../../platform/lib/workerDisplayName.js';
 import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { getAccessibleMemoryIds } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { collectRegisterRows, collectWorkersRegisterRows } from '../../../platform/lib/resolveRegister.js';
@@ -143,7 +144,7 @@ export async function loadDeliveryEligibility(args: DeliverySelectionArgs): Prom
           AND n.node_type = 'chat-message' AND n.deleted_at IS NULL AND n.seq > ${lo}
           AND ${reachedSql(Prisma.sql`n.data`, Prisma.sql`${JSON.stringify(w.id)}::jsonb`, Prisma.sql`${[token]}::text[]`)}` });
     }
-    selected.push({ workerId: w.id, workerName: w.name, token, channels: eligibleChannels });
+    selected.push({ workerId: w.id, workerName: workerDisplayName(w), token, channels: eligibleChannels });
   }
   return { workers: selected, nextAfter };
 }

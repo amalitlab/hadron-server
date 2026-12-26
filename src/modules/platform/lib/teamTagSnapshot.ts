@@ -2,7 +2,7 @@
 // destination-App workers are supplied. All returned values are post-time facts.
 import { GraphQLError } from 'graphql';
 import { mentionTokenOf } from './mentionToken.js';
-export type TeamWorker = { id: string; name: string; reportsToWorkerId: string | null; retiredAt: Date | null };
+export type TeamWorker = { id: string; name: string | null; reportsToWorkerId: string | null; retiredAt: Date | null };
 export type TeamTagSnapshot = { headId: string; label: string };
 export type TeamSnapshot = { teamTagsVersion: 1; teamTags: TeamTagSnapshot[]; teamHeadIds: string[]; teamBroadcastWorkerIds: string[] };
 /** One deployment mode gates reservation, routing/stamping and alias retirement. */

@@ -31,6 +31,7 @@
  * Pure reads. Nothing here starts, stops or changes anything.
  */
 
+import { workerDisplayName } from '../../../platform/lib/workerDisplayName.js';
 import { effectiveLifecycle } from '../../../platform/lib/workerLifecycle.js';
 import { AgentLifecycle as AgentLifecycleEnum, Prisma, SweepMode as SweepModeEnum } from '../../../../generated/prisma/index.js';
 import { isWorkerDormant } from '../../../platform/lib/sessionActivity.js';
@@ -230,7 +231,7 @@ export async function loadHostDesiredState(
     const lifecycle = effectiveLifecycle(w.lifecycleOverride, w.agent.lifecycle);
     return {
       workerId: w.id,
-      name: w.name,
+      name: workerDisplayName(w),
       lifecycle,
       ...decideDesiredState({
         sweepMode: app.sweepMode,
