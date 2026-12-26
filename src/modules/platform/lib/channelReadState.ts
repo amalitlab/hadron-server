@@ -31,7 +31,7 @@ import { Prisma } from '../../../generated/prisma/index.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { getAccessibleMemoryIds } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { mentionTokenOf } from './mentionToken.js';
+import { workerMentionTokens } from './workerMentionTokens.js';
 import { mentionReachSql } from './mentionReach.js';
 import { parseRunRegisterSnapshot, type RegisterAttendee } from './resolveRegister.js';
 import { escapePrismaLikePattern } from '../../core/lib/literalLocPrefix.js';
@@ -291,9 +291,10 @@ export async function readStatesFor(db: Db, attendee: RegisterAttendee, channelI
 export async function attendeeMentionTokens(db: Db, attendee: RegisterAttendee): Promise<string[]> {
   const workers =
     'workerId' in attendee
-      ? await db.worker.findMany({ where: { id: attendee.workerId }, select: { name: true } })
-      : await db.worker.findMany({ where: { agentId: attendee.agentId, appId: attendee.appId, retiredAt: null }, select: { name: true } });
-  return [...new Set(workers.map((w) => mentionTokenOf(w.name)).filter((t): t is string => !!t))];
+      ? await db.worker.findMany({ where: { id: attendee.workerId }, select: { id: true, name: true } })
+      : await db.worker.findMany({ where: { agentId: attendee.agentId, appId: attendee.appId, retiredAt: null }, select: { id: true, name: true } });
+  // #8884: a name a worker gave up still reaches it until another takes it (workerMentionTokens).
+  return [...new Set([...(await workerMentionTokens(db, workers)).values()].flat())];
 }
 
 /**

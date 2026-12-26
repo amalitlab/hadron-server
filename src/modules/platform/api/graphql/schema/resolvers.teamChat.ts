@@ -66,6 +66,8 @@ import { requireSessionWriteAccess } from './resolvers.helpers.session.js';
 import { isSessionLive, loadLastEventBySession, touchLiveSession } from '../../../lib/sessionActivity.js';
 import { findOrCreateAppClassMemory } from './chat-scope.js';
 import { mentionTokenOf, BROADCAST_MENTION_TOKENS } from '../../../lib/mentionToken.js';
+import { workerMentionTokens } from '../../../lib/workerMentionTokens.js';
+import { resolveWorkerIdByName } from '../../../lib/workerNameLookup.js';
 import { reachesWorker, mentionReachSql } from '../../../lib/mentionReach.js';
 import { extractMentions } from '../../../lib/teamChatMentions.js';
 import { TEAM_CHAT_LOC, TEAM_CHAT_MESSAGES_LOC } from '../../../lib/teamChatLoc.js';
@@ -689,16 +691,18 @@ async function resolveMentionTokens(
     where: { appId },
     select: { id: true, name: true },
   });
-  const refLower = mentionsRef.trim().toLowerCase();
-  const workerMatch = staff.find(
-    (w) => w.id === mentionsRef.trim() || (w.name != null && w.name.toLowerCase() === refLower),
-  );
+  // #8884: a name resolves as everywhere else (resolveWorkerIdByName): the live holder, else the worker that took it
+  // last, so a name a worker gave up finds it until another takes it.
+  const byId = staff.find((w) => w.id === mentionsRef.trim());
+  const namedId = byId ? null : await resolveWorkerIdByName(ctx.db, appId, mentionsRef);
+  const workerMatch = byId ?? staff.find((w) => w.id === namedId);
   if (workerMatch) {
     // A resolved worker whose name yields no token (e.g. "!!!") has no direct
     // name to match, but stamped broadcasts and replies-by-fold still reach it
     // (Riana §10 P2 on #2058) — so it is NOT the unresolved-ref empty page.
-    const token = mentionTokenOf(workerMatch.name);
-    return { tokens: token ? [token] : [], workerId: workerMatch.id };
+    // #8884: its tokens are every name that reaches it (workerMentionTokens).
+    const tokens = (await workerMentionTokens(ctx.db, [workerMatch])).get(workerMatch.id)!;
+    return { tokens, workerId: workerMatch.id };
   }
   // User path: accept an id, an hrn:user:<handle> URN, or (as a convenience
   // for the MCP tool) a BARE handle — resolveUserRef rejects a bare handle as
