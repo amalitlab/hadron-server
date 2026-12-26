@@ -3989,6 +3989,12 @@ const restTypeDefs = `#graphql
     total: Int!
   }
 
+  "#8827 (#6382 W1): who runs a Worker. HOST: a person's harness. PLATFORM: the platform itself."
+  enum WorkerRunner {
+    HOST
+    PLATFORM
+  }
+
   """
   A Worker (#974, cor:dmo:050:11) — the named casting of an installed Agent
   into an App: 'Iris', the backend-engineer agent cast into the eng-team App.
@@ -3998,12 +4004,6 @@ const restTypeDefs = `#graphql
   cor:agt:020:02); rows survive the agent's uninstall. A Worker is addressable
   by its id or by the computed \`urn\` below (#991).
   """
-  "#8827 (#6382 W1): who runs a Worker. HOST: a person's harness. PLATFORM: the platform itself."
-  enum WorkerRunner {
-    HOST
-    PLATFORM
-  }
-
   type Worker {
     "Current lint of the compiled revision recorded for the open session; null when unavailable."
     promptLintWarnings(first: Int = 50, after: String): LintWarningPage
