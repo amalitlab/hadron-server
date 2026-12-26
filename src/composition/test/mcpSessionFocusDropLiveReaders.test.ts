@@ -59,15 +59,17 @@ const activeOrgLine = async (token: string, sid: string, clientId?: string) =>
   (await call(token, sid, 'amalit_server_info', {}, clientId)).split('\n').find((l) => l.startsWith('active organization:'));
 
 /**
- * A person in one App (of organization A) and in two other organizations (B and C), so that with no App in focus and
- * no selection their active organization is unresolved: a line that names B can then only come from their choice.
+ * A person in one App of organization A, and a READER of A, B and C. The App rung of the active-organization ladder
+ * counts only for a member of the App's organization; READER there does not make them take part in the App, so
+ * leaving it drops the focus. With no App in focus and no selection their active organization is unresolved: a line
+ * that names B can then only come from their choice.
  */
 async function rig() {
   const s = generateId().slice(-8);
   const mkOrg = (t: string) => db.organization.create({ data: { id: generateId(), name: `${t}-${s}`, urn: `${t}-${s}.example` } });
   const [orgA, orgB, orgC] = [await mkOrg('lra'), await mkOrg('lrb'), await mkOrg('lrc')];
   const person = await db.user.create({ data: { id: generateId(), githubId: 29_500_000 + Math.floor(Math.random() * 1e6), githubUsername: `lr-${s}`, roles: ['READER'] } });
-  for (const o of [orgB, orgC]) await db.orgMember.create({ data: { organizationId: o.id, userId: person.id, role: 'READER' } });
+  for (const o of [orgA, orgB, orgC]) await db.orgMember.create({ data: { organizationId: o.id, userId: person.id, role: 'READER' } });
   const app = await db.app.create({ data: { id: generateId(), organizationId: orgA.id, name: 'LR', urn: `${orgA.urn}:lr` } });
   await db.appMember.create({ data: { appId: app.id, userId: person.id, role: 'member' } });
   const token = await signJwt({ sub: person.id, githubId: person.githubId!, githubUsername: person.githubUsername!, roles: ['READER'] });
@@ -101,7 +103,7 @@ describe('a dropped App focus leaves the organization the person chose (F1)', ()
     const { sid } = await open(r.token);
     expect(await activeOrgLine(r.token, sid)).toBe(`active organization: hrn:org:${r.orgA.urn} (via app)`);
     await r.leave();
-    expect(await activeOrgLine(r.token, sid)).toMatch(/^active organization: unresolved — 2 memberships and none selected/);
+    expect(await activeOrgLine(r.token, sid)).toMatch(/^active organization: unresolved — 3 memberships and none selected/);
   });
 });
 
