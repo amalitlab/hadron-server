@@ -7,10 +7,13 @@
  *    the App, not one the person chose: their choice is the connection's explicit selection (`amalit_set_active_org`,
  *    `activeOrgId` in server.ts, and its stored row), which the drop must leave as it is.
  * 2. The MCP surface has no resources and no prompts: tools are its only readers, and the per-call judgment runs
- *    before every one of them (transportRegistry.ts, `rejudgeConnectionAppFocus`, before `handleRequest`). So no
- *    reader holds a copy of `auth.appId` that could outlive a removed membership. If a resource or a prompt is ever
- *    registered, the second describe fails: the new reader must then show it reads `auth.appId` live, with its own
- *    pin in `mcpSessionPerCallAccess.test.ts` (remove the member, read it: refused).
+ *    before every request on an open session (transportRegistry.ts, `rejudgeConnectionAppFocus`, before
+ *    `handleRequest`; pinned across the read and write tools in `mcpSessionPerCallAccess.test.ts`). So no reader holds
+ *    a copy of `auth.appId` that could outlive a removed membership. The server is built once per connection with one
+ *    capability set for every principal, so one person's connection shows it. If a resource or a prompt is ever
+ *    registered, the capability check and the list and get/read cases here fail (the SDK installs no subscribe
+ *    handler, so those two cases only show the methods answer nothing): the new reader must then show it reads
+ *    `auth.appId` live, with its own pin in `mcpSessionPerCallAccess.test.ts` (remove the member, read it: refused).
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
@@ -40,10 +43,15 @@ async function rpc(token: string, method: string, params: Record<string, unknown
   const headers: Record<string, string> = { accept: 'application/json, text/event-stream', authorization: `Bearer ${token}`, 'content-type': 'application/json' };
   if (sessionId) headers['mcp-session-id'] = sessionId;
   if (clientId) headers['x-amalit-client-id'] = clientId;
-  const res = await fetch(`${baseUrl}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: nextId++, method, params }) });
+  const id = nextId++;
+  const res = await fetch(`${baseUrl}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id, method, params }) });
   const raw = await res.text();
-  const line = raw.split('\n').find((l) => l.startsWith('data: ')) ?? raw;
-  return { status: res.status, msg: JSON.parse(line.replace(/^data: /, '')) as RpcMessage, sessionId: res.headers.get('mcp-session-id') };
+  // The answer to THIS request (a notification on the same stream carries no id).
+  const messages = (raw.includes('data: ') ? raw.split('\n').filter((l) => l.startsWith('data: ')).map((l) => l.slice(6)) : [raw])
+    .map((m) => JSON.parse(m) as RpcMessage & { id?: number });
+  const msg = messages.find((m) => m.id === id);
+  if (!msg) throw new Error(`no answer to request ${id} in: ${raw.slice(0, 300)}`);
+  return { status: res.status, msg, sessionId: res.headers.get('mcp-session-id') };
 }
 const INIT = { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'live-readers', version: '1' } };
 async function open(token: string, clientId?: string): Promise<{ sid: string; capabilities: Record<string, unknown> }> {
@@ -83,7 +91,7 @@ describe('a dropped App focus leaves the organization the person chose (F1)', ()
     const r = await rig();
     const clientId = `live-readers-${generateId().slice(-6)}`;
     const { sid } = await open(r.token, clientId);
-    expect(await call(r.token, sid, 'amalit_set_active_org', { org: `hrn:org:${r.orgB.urn}` }, clientId)).toContain(r.orgB.urn);
+    expect(await call(r.token, sid, 'amalit_set_active_org', { org: `hrn:org:${r.orgB.urn}` }, clientId)).toMatch(/^Active organization set to .* and stored for this client\./);
     // The one App they take part in is in focus by default, and its organization outranks the choice.
     expect(await activeOrgLine(r.token, sid, clientId)).toBe(`active organization: hrn:org:${r.orgA.urn} (via app)`);
 
@@ -134,9 +142,13 @@ describe('the MCP surface has no resource and no prompt readers (F2)', () => {
       expect(before.msg.result, method).toBeUndefined();
       expect(before.msg.error?.code, method).toBe(METHOD_NOT_FOUND);
       await r.leave();
+      expect(await db.appMember.count({ where: { appId: r.app.id, userId: r.person.id } })).toBe(0);
+      // The removal took effect on this session: the same session still answers, and (below) the App's organization
+      // no longer leads its ladder, so the focus was dropped.
       const after = await rpc(r.token, method, params, sid);
       expect(after.msg.result, method).toBeUndefined();
       expect(after.msg.error?.code, method).toBe(METHOD_NOT_FOUND);
+      expect(await activeOrgLine(r.token, sid)).toMatch(/^active organization: unresolved/);
     });
   }
 });
