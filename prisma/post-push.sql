@@ -1307,6 +1307,10 @@ COMMIT;
 -- source, shared verbatim with migration 20261215210000_worker_names. After worker-reference-invariants.sql.
 \ir worker-name-invariants.sql
 
+-- #8876 (#6382 W3): a retired Worker records why (the backfill, the expand-safety default and the CHECK). One source, shared
+-- verbatim with migration 20261226230000_worker_retired_reason_8876.
+\ir worker-retirement-invariants.sql
+
 -- #6737: the owner of a deleted App that has such a record. One source, shared verbatim with migration
 -- 20261216010000_pii_access_app_owners.
 \ir pii-access-app-owner-invariants.sql
