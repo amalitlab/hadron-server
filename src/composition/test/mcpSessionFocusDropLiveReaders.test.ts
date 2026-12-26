@@ -14,6 +14,8 @@
  *    registered, the capability check and the list and get/read cases here fail (the SDK installs no subscribe
  *    handler, so those two cases only show the methods answer nothing): the new reader must then show it reads
  *    `auth.appId` live, with its own pin in `mcpSessionPerCallAccess.test.ts` (remove the member, read it: refused).
+ *    The long-lived GET stream is the one route the judgment skips by design (it dispatches nothing): a server push on
+ *    it that carries content would need the same pin.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
@@ -115,7 +117,7 @@ describe('a dropped App focus leaves the organization the person chose (F1)', ()
   });
 });
 
-/** Every resource and prompt method of the MCP protocol, with the arguments a caller would send. */
+/** Every resource and prompt method of the MCP protocol, and completion, with the arguments a caller would send. */
 const RESOURCE_AND_PROMPT_METHODS: Array<[string, Record<string, unknown>]> = [
   ['resources/list', {}],
   ['resources/templates/list', {}],
@@ -124,6 +126,8 @@ const RESOURCE_AND_PROMPT_METHODS: Array<[string, Record<string, unknown>]> = [
   ['resources/unsubscribe', { uri: 'amalit://anything' }],
   ['prompts/list', {}],
   ['prompts/get', { name: 'anything', arguments: {} }],
+  // Completion serves prompt and resource arguments.
+  ['completion/complete', { ref: { type: 'ref/prompt', name: 'anything' }, argument: { name: 'a', value: '' } }],
 ];
 const METHOD_NOT_FOUND = -32601;
 
