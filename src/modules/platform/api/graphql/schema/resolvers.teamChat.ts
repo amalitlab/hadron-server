@@ -1,4 +1,5 @@
 import { refuseSupersededSession } from '../../../lib/sessionSuperseded.js';
+import { workerDisplayName } from '../../../lib/workerDisplayName.js';
 import { listAppInstallations } from '../../../lib/appInstallations.js';
 import { NodeNotFoundError, AmbiguousLegacyUrnError, UrnNotQualifiedError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveNodeRef } from '../../../../core/lib/entityRef/nodeRef.js';
@@ -548,7 +549,7 @@ async function resolveSessionAuthor(
   // no longer severs authorship — retirement is the revocation lever.
   const worker = await ctx.db.worker.findUnique({
     where: { id: session.workerId },
-    select: { id: true, appId: true, name: true, retiredAt: true },
+    select: { id: true, appId: true, name: true, slug: true, retiredAt: true },
   });
   if (!worker) {
     throw new GraphQLError(
@@ -626,7 +627,7 @@ async function resolveSessionAuthor(
   // #8221: `requireSessionWriteAccess` also admits a platform admin driving someone else's session; only the session's own
   // driver, never an impersonation, speaks for the worker (the response stamp is the worker's answer to its wake).
   const ownDriver = !!ctx.userId && session.userId === ctx.userId && !ctx.impersonation;
-  return { workerId: worker.id, agentId: session.agentId, name: worker.name, sessionId: session.id, workerAppId: worker.appId, crossApp, resume: lapsed, ownDriver };
+  return { workerId: worker.id, agentId: session.agentId, name: workerDisplayName(worker), sessionId: session.id, workerAppId: worker.appId, crossApp, resume: lapsed, ownDriver };
 }
 
 /**
@@ -690,7 +691,7 @@ async function resolveMentionTokens(
   });
   const refLower = mentionsRef.trim().toLowerCase();
   const workerMatch = staff.find(
-    (w) => w.id === mentionsRef.trim() || w.name.toLowerCase() === refLower,
+    (w) => w.id === mentionsRef.trim() || (w.name != null && w.name.toLowerCase() === refLower),
   );
   if (workerMatch) {
     // A resolved worker whose name yields no token (e.g. "!!!") has no direct

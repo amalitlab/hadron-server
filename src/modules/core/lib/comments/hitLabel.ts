@@ -63,7 +63,7 @@ async function authorNames(db: Pick<PrismaClient, 'worker' | 'user' | 'agent' | 
     db.app.findMany({ where: { id: { in: [...ids.app] } }, select: { id: true, name: true } }),
   ]);
   const names: Names = new Map();
-  for (const w of workers) names.set(`worker:${w.id}`, w.name);
+  for (const w of workers) names.set(`worker:${w.id}`, w.name ?? w.id); // #8827: a Worker may have no name
   for (const u of users) names.set(`user:${u.id}`, u.handle ? `@${u.handle}` : u.name ?? u.id);
   for (const a of agents) names.set(`agent:${a.id}`, a.name);
   for (const a of apps) names.set(`app:${a.id}`, a.name);

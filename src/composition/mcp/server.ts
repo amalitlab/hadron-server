@@ -3170,7 +3170,7 @@ export function createMcpServerInstance(
           // The un-bound case is the one worth calling out: it is the shape in
           // which a team-chat post silently lands under the human's name.
           (worker
-            ? `    working as: ${oneLineText(worker.name)}${worker.role ? ` (${oneLineText(worker.role)})` : ''} (worker id: ${worker.id})${urn ? `\n    ${urn}` : ''}${url ? `\n    URL: ${url}` : ''}\n`
+            ? `    working as: ${oneLineText(worker.name ?? urn ?? worker.id)}${worker.role ? ` (${oneLineText(worker.role)})` : ''} (worker id: ${worker.id})${urn ? `\n    ${urn}` : ''}${url ? `\n    URL: ${url}` : ''}\n`
             : s.agent
               ? `    working as: Agent ${oneLineText(s.agent.name)}, with no worker (agent id: ${s.agent.id})\n    ${safeEntityUrnV2('agent', s.agent.urn)}\n`
               : '    working as: nobody — this session is NOT bound to a worker, so anything it posts is attributed to you, not a teammate.\n') +
@@ -4244,7 +4244,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
 
         const lines = await Promise.all(
           page.items.map(async (w: {
-            id: string; name: string; slug: string; role: string | null;
+            id: string; name: string | null; slug: string; role: string | null;
             agentId: string; retiredAt: Date | null;
             heldByUserId: string | null; appId: string; reportsToWorkerId: string | null; explicitNoTeam: boolean;
           }) => {
@@ -4297,7 +4297,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
             // the App URN out of the per-item path in the first place).
             const url = workerPortalUrl(urn);
             return (
-              `- ${w.name}${w.role ? ` (${w.role})` : ''} — ${flags.join(', ')}` +
+              `- ${w.name ?? urn ?? w.slug}${w.role ? ` (${w.role})` : ''} — ${flags.join(', ')}` +
               (agentName ? `\n    agent: ${agentName}` : '') +
               (urn ? `\n    ${urn}` : '') +
               (url ? `\n    URL: ${url}` : '')
