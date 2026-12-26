@@ -9,7 +9,8 @@ import { normalizeUrnForLookup } from '../../../shared/lib/urn.js';
 
 export function workerDisplayName(
   worker: { id: string; name: string | null; slug?: string | null },
-  appUrn?: string | null,
+  // Required, so each caller decides: pass the App's stored URN, or null only where none can be had.
+  appUrn: string | null,
 ): string {
   if (worker.name != null) return worker.name;
   if (appUrn && worker.slug) {

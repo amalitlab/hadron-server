@@ -650,6 +650,7 @@ async function loadOpenSessionPlacements(db: Db, workerIds: string[]): Promise<M
  * One query per kind of input, never one per worker.
  */
 export async function loadWorkerWorkStates(db: Db, appId: string, now: Date, opts?: { bySession?: boolean; retiredOnly?: boolean }): Promise<WorkerWorkState[]> {
+  const appUrn = (await db.app.findUnique({ where: { id: appId }, select: { urn: true } }))?.urn ?? null; // #8827: a nameless Worker shows its URN
   const workers = await db.worker.findMany({
     // #3816: `retiredOnly` loads the RETIRED workers instead, only so a failed match can name every reason they were skipped.
     where: { appId, retiredAt: opts?.retiredOnly ? { not: null } : null },
@@ -710,7 +711,7 @@ export async function loadWorkerWorkStates(db: Db, appId: string, now: Date, opt
     const ruleAgent = sessionPlaced.get(w.id) ?? { agentId: w.agentId, ...w.agent };
     const { openTaskLimit: workerOpenTaskLimit, ...worker } = w;
     return {
-      ...worker, name: workerDisplayName(worker), lastUsed, role: placed.get(w.id)?.role ?? w.role, usesTasks: placed.get(w.id)?.usesTasks ?? w.agent.usesTasks,
+      ...worker, name: workerDisplayName(worker, appUrn), lastUsed, role: placed.get(w.id)?.role ?? w.role, usesTasks: placed.get(w.id)?.usesTasks ?? w.agent.usesTasks,
       openTaskLimit: effectiveOpenTaskLimit(ruleAgent.openTaskLimit, workerOpenTaskLimit), agentOpenTaskLimit: ruleAgent.openTaskLimit, workerOpenTaskLimit,
       weighing: weighingRuleOf(ruleAgent), weighingAgentId: ruleAgent.agentId,
       waitingTaskWeightHundredths: ruleAgent.waitingTaskWeightHundredths, holdsSessionEndingTask: sessionEndingBy.has(w.id), bound, live, openSession, bindingFamily,
