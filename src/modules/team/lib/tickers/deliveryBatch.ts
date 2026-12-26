@@ -78,6 +78,7 @@ export type EligibleDeliveryWorker = {
 export async function loadDeliveryEligibility(args: DeliverySelectionArgs): Promise<{ workers: EligibleDeliveryWorker[]; nextAfter: string | null }> {
   const { ctx, app, hostId } = args;
   const db = ctx.db;
+  const appUrn = (await db.app.findUnique({ where: { id: app.id }, select: { urn: true } }))?.urn ?? null; // #8827: a nameless Worker shows its URN
   const first = Math.min(Math.max(args.first ?? DELIVERY_BATCHES_PAGE_DEFAULT, 1), DELIVERY_BATCHES_PAGE_MAX);
 
   let registrationId: string | null = null;
@@ -144,7 +145,7 @@ export async function loadDeliveryEligibility(args: DeliverySelectionArgs): Prom
           AND n.node_type = 'chat-message' AND n.deleted_at IS NULL AND n.seq > ${lo}
           AND ${reachedSql(Prisma.sql`n.data`, Prisma.sql`${JSON.stringify(w.id)}::jsonb`, Prisma.sql`${[token]}::text[]`)}` });
     }
-    selected.push({ workerId: w.id, workerName: workerDisplayName(w), token, channels: eligibleChannels });
+    selected.push({ workerId: w.id, workerName: workerDisplayName(w, appUrn), token, channels: eligibleChannels });
   }
   return { workers: selected, nextAfter };
 }

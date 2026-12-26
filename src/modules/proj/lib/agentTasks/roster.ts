@@ -173,6 +173,7 @@ export async function loadTeamRoster(db: Db, appId: string, now: Date): Promise<
 }
 
 async function readTeamRoster(db: Db, appId: string, now: Date): Promise<RosterEntry[]> {
+  const appUrn = (await db.app.findUnique({ where: { id: appId }, select: { urn: true } }))?.urn ?? null; // #8827: a nameless Worker shows its URN
   const states = await loadWorkerWorkStates(db, appId, now);
   if (states.length === 0) return [];
   const [inputs, woken, structure] = await Promise.all([
@@ -186,7 +187,7 @@ async function readTeamRoster(db: Db, appId: string, now: Date): Promise<RosterE
   const byId = new Map(structure.map((w) => [w.id, w]));
   const reportsToOf = (workerId: string): RosterEntry['reportsTo'] => {
     const to = byId.get(byId.get(workerId)?.reportsToWorkerId ?? '');
-    return to ? { workerId: to.id, name: workerDisplayName(to), slug: to.slug, retired: to.retiredAt !== null } : null;
+    return to ? { workerId: to.id, name: workerDisplayName(to, appUrn), slug: to.slug, retired: to.retiredAt !== null } : null;
   };
   const started = inputs.filter((i) => i.task.status === 'started');
   const children = started.length
