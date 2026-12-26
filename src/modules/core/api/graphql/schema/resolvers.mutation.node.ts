@@ -4206,6 +4206,11 @@ export const nodeMutations = {
           // the kind's door: the whole affected set is judged here, on locked
           // rows, before any write.
           const removed = await assertNoGovernedRemoval(tx, memoryId, affectedIds, 'graphql', { hard: !!hard });
+          // #8860: the owner-written refusal above read the subtree without a row lock. A role committed on a descendant after that
+          // read and before the locks just taken is seen by this fresh statement, and the locks hold what it reads until commit, so
+          // the refusal is judged on the locked rows too. A governed refusal has already been thrown (it keeps priority). The early
+          // call stays: it is the refusal an unmoved state gets. A single-node delete is serialised by its own loc lock (above).
+          if (useSubtree) await assertNoOwnerWrittenNodes(tx, affectedIds, 'delete');
           // cor:acl:130:07 — removing a node writes it: each removed row's role
           // and runnable state needs its writer level, judged on the rows locked
           // above, so one row of an ADMIN role refuses the whole removal.

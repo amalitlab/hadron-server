@@ -240,6 +240,10 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
         if (governedHits.length > 0) {
           return { refused: 'governed', message: governedRemovalError(governedHits, 'mcp').message };
         }
+        // #8860: the owner-written refusal above read the subtree without a row lock; judge it again on the rows just locked, so a
+        // role committed on a descendant in between is refused too (the governed refusal keeps priority; a single-node delete is
+        // serialised by its own loc lock). The early call stays for an unmoved state.
+        if (recursive && descendantCount > 0) await assertNoOwnerWrittenNodes(tx, affectedIds, 'delete');
         // cor:acl:130:07 — removing a node writes it: each removed row needs its
         // writer level, judged on the rows locked above.
         try {
