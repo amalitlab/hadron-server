@@ -17,6 +17,7 @@ import { coreTypeDefs } from '../../../../core/api/graphql/schema/typeDefs.js';
 import { appNodeQueries } from './resolvers.query.appNodes.js';
 import { channelQueries } from './resolvers.channel.js';
 import { listedChannelsWhere } from '../../../lib/listedChannels.js';
+import { resolveOrgScope } from '../../../../auth/lib/auth/orgScope.js';
 
 type Page = { items: Array<{ id: string }>; total: number; hasMore: boolean };
 type Filter = Record<string, unknown> | null | undefined;
@@ -190,6 +191,8 @@ describe('#8504 excludeChannelRoots on appNodesPage / appNodes', () => {
       const leftOut = new Set(off.items.map((n) => n.id).filter((id) => !onIds.has(id)));
       const listed = await listedRoots(ctx, appId);
       expect(leftOut).toEqual(new Set(off.items.map((n) => n.id).filter((id) => listed.has(id))));
+      // Not vacuous: an empty page would also leave nothing out. Every page holds a chat root this caller cannot list.
+      expect(off.items.some((n) => !listed.has(n.id))).toBe(true);
       expect(on.total).toBe(off.total - leftOut.size);
       expect([...onIds].every((id) => off.items.some((n) => n.id === id))).toBe(true);
       leftOutSizes.push(leftOut.size);
@@ -205,6 +208,14 @@ describe('#8504 excludeChannelRoots on appNodesPage / appNodes', () => {
     const on = await page(asUser(member), appId, { nodeType: 'chat', locPrefix: 'chats:c1', excludeChannelRoots: true }, 200);
     const expected = (await db.node.findMany({ where: { memoryId: appMemoryId, id: { in: legacy }, loc: { startsWith: 'chats:c1' } }, select: { id: true } })).map((n) => n.id);
     expect(expected.length).toBeGreaterThan(0);
+    // The combination is proved only if a registered root also matches the prefix, and the option leaves it out.
+    const registeredMatching = (await db.channel.findMany({ where: { memoryId: appMemoryId, loc: { startsWith: 'chats:c1' } }, select: { chatRootNodeId: true } })).map((c) => c.chatRootNodeId);
+    expect(registeredMatching.length).toBeGreaterThan(0);
+    const offIds = new Set((await page(asUser(member), appId, { nodeType: 'chat', locPrefix: 'chats:c1' }, 200)).items.map((n) => n.id));
+    for (const id of registeredMatching) {
+      expect(offIds.has(id)).toBe(true);
+      expect(on.items.some((n) => n.id === id)).toBe(false);
+    }
     expect(new Set(on.items.map((n) => n.id))).toEqual(new Set(expected));
     expect(on.total).toBe(expected.length);
   });
@@ -224,6 +235,16 @@ describe('#8504 excludeChannelRoots on appNodesPage / appNodes', () => {
       expect(new Set([...inIds, ...outIds])).toEqual(new Set(all));
       expect(inIds.filter((id) => outIds.includes(id))).toEqual([]);
       expect(outIds).toContain(legacy);
+      expect(inIds).toContain(own); // positive: the App's own registered root is listed under every narrowing
+      if (narrowing.appId) expect(outIds).toContain(noApp); // a Channel in a memory without the App's id is not this App's
+    }
+  });
+
+  it('resolveOrgScope(ctx, null) never returns null, so appNodesRead\'s !channelOrgScope branch is not reachable', async () => {
+    const appCtx = { db, appId, roles: ['READER'] } as unknown as Context;
+    const anon = { db, roles: [] } as unknown as Context;
+    for (const ctx of [asUser(member), appCtx, anon]) {
+      expect(await resolveOrgScope(ctx as never, null)).toMatchObject({ scopedOrgId: null });
     }
   });
 

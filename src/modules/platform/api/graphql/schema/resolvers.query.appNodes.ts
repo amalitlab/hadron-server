@@ -126,7 +126,9 @@ async function appNodesRead(ctx: Context, appRef: string, filter: AppNodesFilter
   // `channels(filter: {appRef})` with no orgRef: the same org-scope resolution, then the same predicate, read in the
   // database under NOT (no id list, so no bound on how many Channels the App has). The predicate is null-safe under NOT.
   const channelOrgScope = f.excludeChannelRoots === true ? await resolveOrgScope(ctx, null) : null;
-  // No org scope: channels() answers nothing, so nothing is left out.
+  // No org scope: channels() answers nothing, so nothing is left out. Not reachable today: `resolveOrgScope(ctx, null)` returns
+  // null only for a named org the caller is not in (pinned in resolvers.appNodesExcludeChannelRoots8504.test.ts). The branch
+  // mirrors `channels`' early return, and keeps a later change to resolveOrgScope from widening what this option leaves out.
   const notListedChannelRoot: Prisma.NodeWhereInput | null = !channelOrgScope ? null
     : { NOT: { channel: { is: await listedChannelsWhere(ctx, { scopedOrgId: channelOrgScope.scopedOrgId, appId: scope.appId }) } } };
   const where: Prisma.NodeWhereInput = {
