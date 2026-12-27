@@ -30,6 +30,7 @@ import { deleteUserAccount } from '../../../../auth/controller/operations/delete
 import { sessionActivityAt, loadLastEventBySession, isSessionLive } from '../../../lib/sessionActivity.js';
 import { lockWorkerNames } from '../../../lib/workerName.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
+import { addInstallWorker } from '../../../test/installWorker.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -645,6 +646,7 @@ describe('castWorker — naming (#1050: the register is gone)', () => {
   });
 
   it('a RETIRED worker keeps its name reserved forever (cor:agt:020:02)', async () => {
+    await addInstallWorker(db, app.id, roleAgent.id); // #8876: not the last Worker, which only an uninstall retires
     // The invariant the register was often credited with, demonstrated without
     // one: permanence comes from the constraint, not from a bookkeeping list.
     const iris = await cast({ agentRef: roleAgent.id, name: 'Iris' });
@@ -783,6 +785,7 @@ describe('castWorker — user-owned App (spec 047)', () => {
 
 describe('retireWorker', () => {
   it('stamps retiredAt/retiredBy and is idempotent — the second call returns unchanged', async () => {
+    await addInstallWorker(db, app.id, roleAgent.id); // #8876: not the last Worker, which only an uninstall retires
     const worker = await cast({ agentRef: roleAgent.id, name: 'Zoe' });
     const retired = await M.retireWorker({}, { workerRef: worker.id }, ctx(admin.id));
     expect(retired.retiredAt).toBeInstanceOf(Date);
@@ -794,6 +797,7 @@ describe('retireWorker', () => {
   });
 
   it('the name stays reserved for castWorker after retirement', async () => {
+    await addInstallWorker(db, app.id, roleAgent.id); // #8876: not the last Worker, which only an uninstall retires
     const worker = await cast({ agentRef: roleAgent.id, name: 'Zoe' });
     await M.retireWorker({}, { workerRef: worker.id }, ctx(admin.id));
     await expectCode(cast({ agentRef: roleAgent.id, name: 'Zoe' }), 'WORKER_NAME_TAKEN');
@@ -811,6 +815,7 @@ describe('retireWorker', () => {
 
 describe('deleteWorker — the never-used-miscast escape', () => {
   it('removes the worker AND its empty working memory, freeing the name', async () => {
+    await addInstallWorker(db, app.id, roleAgent.id); // #8876: not the last Worker, which only an uninstall retires
     const worker = await cast({ agentRef: roleAgent.id, name: 'Zoe' });
     expect(worker.memoryId).toBeTruthy();
     const ok = await M.deleteWorker({}, { workerRef: worker.id, confirmNoExternalAttribution: true }, ctx(admin.id));
@@ -823,6 +828,7 @@ describe('deleteWorker — the never-used-miscast escape', () => {
   });
 
   it('an open bound session refuses with WORKER_IN_USE', async () => {
+    await addInstallWorker(db, app.id, roleAgent.id); // #8876: not the last Worker, which only an uninstall retires
     const worker = await cast({ agentRef: roleAgent.id, name: 'Zoe' });
     await db.session.create({
       data: { id: generateId(), appId: app.id, workerId: worker.id },
@@ -832,6 +838,7 @@ describe('deleteWorker — the never-used-miscast escape', () => {
   });
 
   it('a working memory holding a node refuses with WORKER_IN_USE', async () => {
+    await addInstallWorker(db, app.id, roleAgent.id); // #8876: not the last Worker, which only an uninstall retires
     const worker = await cast({ agentRef: roleAgent.id, name: 'Zoe' });
     await db.node.create({
       data: { id: generateId(), memoryId: worker.memoryId!, loc: 'scratch', name: 'scratch' },
